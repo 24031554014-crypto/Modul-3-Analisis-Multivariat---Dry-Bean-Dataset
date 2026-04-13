@@ -1,0 +1,177 @@
+---
+title: "Implementasi dan Evaluasi Metode Clustering pada Dry Bean Dataset untuk Menentukan Model Terbaik"
+author: "Kelompok 8 - Zahra B P."
+output: html_document
+---
+
+
+  Perkembangan teknologi informasi memungkinkan pemanfaatan data untuk mengelompokkan objek secara efisien, termasuk pada biji kacang yang memiliki beragam karakteristik morfologis. Pengelompokan manual dinilai kurang efektif karena memakan waktu dan rentan terhadap subjektivitas, sehingga diperlukan pendekatan otomatis berbasis data. Clustering sebagai metode unsupervised learning dapat digunakan untuk mengelompokkan data berdasarkan kemiripan, dengan berbagai algoritma seperti K-Means, K-Median, DBSCAN, Mean Shift, dan Fuzzy C-Means yang memiliki keunggulan masing-masing. Untuk menentukan metode terbaik, dilakukan evaluasi menggunakan metrik seperti Silhouette Score dan Dunn Index. Selanjutnya, Exploratory Data Analysis (EDA) digunakan untuk memahami karakteristik tiap cluster sehingga menghasilkan insight yang lebih bermakna.
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  message = FALSE,
+  warning = FALSE
+)
+```
+
+### Import Library
+
+```{r}
+library(tidyverse)
+library(readxl)
+library(flexclust)
+library(dbscan)
+library(meanShiftR)
+library(e1071)
+library(cluster)
+library(fpc)
+```
+
+### Load Dataset
+
+```{r}
+data <- read_excel("D:/UAS tableau/Dry Bean Dataset.xlsx")
+str(data)
+summary(data)
+```
+
+### Preprocessing
+
+```{r}
+label <- data$Class
+
+df <- data %>% select(-Class)
+
+df_scaled <- scale(df)
+head(df_scaled)
+```
+
+### Clustering
+
+```{r}
+set.seed(123)
+
+# KMeans
+kmeans_res <- kmeans(df_scaled, centers = 7, nstart = 25)
+df_eval <- df_scaled[sample(1:nrow(df_scaled), 500), ]
+kmeans_eval <- kmeans(df_eval, centers = 7)
+
+# KMedian
+kmedian_eval <- flexclust::kcca(df_eval, k = 7, family = kccaFamily("kmedians"))
+
+# DBSCAN
+dbscan_eval <- dbscan(df_eval, eps = 0.8, MinPts = 5)
+
+# MeanShift
+meanshift_eval <- meanShift(as.matrix(df_eval))
+
+# FCM
+fcm_eval <- cmeans(df_eval, centers = 7)
+```
+
+### Evaluasi Metrik
+
+```{r}
+evaluate_cluster <- function(data, cluster_result){
+  sil <- silhouette(cluster_result, dist(data))
+  sil_score <- mean(sil[,3])
+  
+  dunn <- cluster.stats(dist(data), cluster_result)$dunn
+  
+  return(c(silhouette = sil_score, dunn = dunn))
+}
+```
+
+### Hitung Evaluasi Metrik
+
+```{r}
+# KMeans
+eval_kmeans <- evaluate_cluster(df_eval, kmeans_eval$cluster)
+
+# KMedian
+eval_kmedian <- evaluate_cluster(df_eval, clusters(kmedian_eval))
+
+# DBSCAN
+db_cluster <- dbscan_eval$cluster
+db_cluster[db_cluster == 0] <- NA
+
+eval_dbscan <- evaluate_cluster(
+  df_eval[!is.na(db_cluster),],
+  db_cluster[!is.na(db_cluster)]
+)
+
+# MeanShift
+eval_meanshift <- evaluate_cluster(df_eval, meanshift_eval$assignment)
+
+# FCM
+eval_fcm <- evaluate_cluster(df_eval, fcm_eval$cluster)
+```
+
+### Hasil Evaluasi
+
+```{r}
+results <- data.frame(
+  Method = c("KMeans","KMedian","DBSCAN","MeanShift","FCM"),
+  Silhouette = c(eval_kmeans[1],
+                 eval_kmedian[1],
+                 eval_dbscan[1],
+                 eval_meanshift[1],
+                 eval_fcm[1]),
+  Dunn = c(eval_kmeans[2],
+           eval_kmedian[2],
+           eval_dbscan[2],
+           eval_meanshift[2],
+           eval_fcm[2])
+)
+
+print(results)
+```
+
+### Metode Terbaik
+
+```{r}
+best_method <- results[which.max(results$Silhouette), ]
+print(best_method)
+```
+
+### EDA K-Means
+
+```{r}
+data$Cluster <- kmeans_res$cluster
+
+table(data$Cluster)
+
+cluster_summary <- data %>%
+  group_by(Cluster) %>%
+  summarise_all(mean)
+
+print(cluster_summary)
+```
+
+### Visualisasi
+
+```{r}
+library(ggplot2)
+
+pca <- prcomp(df_scaled)
+
+pca_data <- data.frame(pca$x[,1:2])
+pca_data$Cluster <- as.factor(data$Cluster)
+
+ggplot(pca_data, aes(PC1, PC2, color = Cluster)) +
+  geom_point() +
+  ggtitle("Cluster KMeans")
+
+ggplot(data, aes(x = as.factor(Cluster))) +
+  geom_bar(fill = "skyblue") +
+  ggtitle("Distribusi Cluster")
+
+ggplot(data, aes(x = as.factor(Cluster), y = Area)) +
+  geom_boxplot() +
+  ggtitle("Area per Cluster")
+
+ggplot(data, aes(x = as.factor(Cluster), y = Perimeter)) +
+  geom_boxplot() +
+  ggtitle("Perimeter per Cluster")
+```
